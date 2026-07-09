@@ -1,0 +1,3 @@
+node scripts/check-build-hashes.js --warn-only
+# could be pre-commit hook without the --warn-only flag, but that could be annoying for contributors that want to commit changes without building
+# since we can ensure matching hashes in pull requests, we can just warn them here and let them fix it before merging to main

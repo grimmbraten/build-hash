@@ -1,0 +1,4 @@
+[
+  { "name": "core", "src": "core", "out": "core/generated" },
+  { "name": "external", "src": "external", "out": "external/generated" }
+]

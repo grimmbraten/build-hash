@@ -1,0 +1,28 @@
+asyncapi: "2.6.0"
+info:
+  title: Order Sent Events
+  version: "1.0.0"
+  description: >
+    Events owned and published by our own core domain. This is the "we
+    control the schema" build path in the build-freshness PoC.
+
+channels:
+  order/sent:
+    subscribe:
+      message:
+        payload:
+          $ref: "#/components/schemas/OrderSent"
+
+components:
+  schemas:
+    OrderSent:
+      type: object
+      properties:
+        orderId:
+          type: number
+        customerId:
+          type: string
+        totalAmount:
+          type: number
+        currency:
+          type: string

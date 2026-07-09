@@ -1,0 +1,15 @@
+{
+  "name": "build-hash",
+  "description": "Scripts to track build hashes for generated output, ensuring that the generated output is up to date with the source files",
+  "type": "module",
+  "scripts": {
+    "prepare": "husky",
+    "build": "node scripts/write-build-hashes.js",
+    "check:build": "node scripts/check-build-hashes.js"
+  },
+  "packageManager": "pnpm@11.10.0",
+  "devDependencies": {
+    "@asyncapi/cli": "6.0.2",
+    "husky": "9.1.7"
+  }
+}
