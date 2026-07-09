@@ -1,0 +1,28 @@
+asyncapi: "2.6.0"
+info:
+  title: Core Domain Events
+  version: "1.0.0"
+  description: >
+    Events owned and published by our own core domain. This is the "we
+    control the schema" build path in the build-freshness PoC.
+
+channels:
+  order/placed:
+    subscribe:
+      message:
+        payload:
+          $ref: "#/components/schemas/OrderPlaced"
+
+components:
+  schemas:
+    OrderPlaced:
+      type: object
+      properties:
+        orderId:
+          type: string
+        customerId:
+          type: string
+        totalAmount:
+          type: number
+        currency:
+          type: string

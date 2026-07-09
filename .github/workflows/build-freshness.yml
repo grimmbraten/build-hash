@@ -1,0 +1,17 @@
+name: Build freshness check
+
+on:
+  workflow_dispatch: # should actually be triggered on PRs, but for now we want to be able to run it manually
+
+jobs:
+  check-build-fresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Verify generated/ dirs match their sources
+        run: node scripts/check-build-hashes.js

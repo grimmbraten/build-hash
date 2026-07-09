@@ -1,0 +1,28 @@
+asyncapi: "2.6.0"
+info:
+  title: External Upstream Events
+  version: "1.0.0"
+  description: >
+    Events consumed from an upstream/external service. This is the
+    "we don't control the schema" build path in the build-freshness PoC —
+    it changes whenever the upstream service changes its contract.
+
+channels:
+  shipment/statusUpdated:
+    subscribe:
+      message:
+        payload:
+          $ref: "#/components/schemas/ShipmentStatusUpdated"
+
+components:
+  schemas:
+    ShipmentStatusUpdated:
+      type: object
+      properties:
+        shipmentId:
+          type: string
+        status:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
