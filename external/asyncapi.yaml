@@ -20,7 +20,7 @@ components:
       type: object
       properties:
         shipmentId:
-          type: string
+          type: number
         status:
           type: string
         updatedAt:

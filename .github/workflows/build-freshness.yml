@@ -1,6 +1,7 @@
 name: Build freshness check
 
 on:
+  pull_request:
   workflow_dispatch: # should actually be triggered on PRs, but for now we want to be able to run it manually
 
 jobs:
