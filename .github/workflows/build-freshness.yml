@@ -1,11 +1,11 @@
-name: Build freshness check
+name: Build drift check
 
 on:
   pull_request:
   workflow_dispatch: # useful for testing changes to this workflow without opening a PR
 
 jobs:
-  check-build-fresh:
+  check-build-drift:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,5 +14,5 @@ jobs:
         with:
           node-version: 20
 
-      - name: Verify generated/ dirs match their sources
-        run: node scripts/check-build-hashes.js
+      - name: Verify generated/ dirs have no build drift
+        run: node scripts/check-build-drift.js

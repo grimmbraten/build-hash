@@ -4,59 +4,45 @@
 
 This repo generates TypeScript models from AsyncAPI schemas using `@asyncapi/cli`, and the generated code is **committed to source control** alongside the schemas that produced it (common when downstream consumers need the types without running codegen themselves).
 
-That creates one easy-to-make mistake: a developer edits a schema, forgets to re-run `pnpm run build`, and commits — leaving `generated/` silently out of sync with its source. Nothing about `git status` or a normal review flags this; the stale files just sit there until something downstream breaks in a confusing way.
+That creates one easy-to-make mistake: a developer edits a schema, forgets to re-run `pnpm run build`, and commits — leaving `generated/` silently out of sync with its source. We call this **build drift**: the generated output no longer reflects what the source (or the toolchain that builds it) says it should be. Nothing about `git status` or a normal review flags this; the drifted files just sit there until something downstream breaks in a confusing way.
 
-We want a PR check that catches this. But we specifically **don't** want that check to run codegen itself — for real schemas, codegen can be slow, and a check that exists purely to catch a *forgotten* build shouldn't force every PR to pay that cost.
+We want a PR check that catches build drift. But we specifically **don't** want that check to run codegen itself — for real schemas, codegen can be slow, and a check that exists purely to catch a *forgotten* build shouldn't force every PR to pay that cost.
 
 ## The approach
 
-Whenever `pnpm run build` runs, it also writes a snapshot into the corresponding `generated/` dir, as `generated/.build-hash`. That file is committed like any other generated artifact.
+Whenever `pnpm run build` runs (and only rebuilds a path if it detects drift), it writes a single hash into the corresponding `generated/` dir, as `generated/.build-hash`. That file is committed like any other generated artifact.
 
-The snapshot is a per-file hash map (not just one combined hash), which matters for two reasons:
+The hash is computed over three things combined:
 
-1. A cheap equality check ("does anything under this source dir differ
-   from what was last built?") without running codegen.
-2. When it *does* differ, the checker can name the exact file that
-   changed, instead of only "something in this directory changed."
+1. Every file under the source dir (e.g. `core/*.yaml`).
+2. Every file already sitting in the generated `out` dir.
+3. The root `pnpm-lock.yaml`.
 
-```json
-{
-  "combinedHash": "9cae0f7e5c2c...",
-  "files": {
-    "asyncapi.yaml": "df258bc3f4d6..."
-  }
-}
+Folding in the `out` dir itself (not just `src`) means drift is detected whether it was *caused* by an unbuilt schema change or by someone hand-editing generated code directly — either way, `out` no longer matches what building `src` would actually produce, which is exactly the condition we're calling drift.
+
+```
+generated/.build-hash
+9cae0f7e5c2c157e0e7f57a2c33f56e0b6b7f8b3d9d2ed6c6b0b2e2f9a1c9c1e
 ```
 
-Worth calling out: the *resolution* for a mismatch is always the same regardless of which file changed — rebuild the whole source path and commit the result. The per-file diff doesn't change that action, it only makes the warning easier to read. That means it's genuinely optional: if per-file hashing ever becomes a performance concern (e.g. very large source dirs), it can be dropped in favor of a single combined hash per path with no loss of correctness — you'd lose the "changed `external/asyncapi.yaml`" detail in the warning, but the stale/fresh verdict and the fix required stay identical.
-
-This repo has **two independent build paths**, checked separately:
+This repo has **two independent build paths**, checked separately for drift:
 
 | Path | Source | Generated | Represents |
 | --- | --- | --- | --- |
 | `core` | `core/*.yaml` | `core/generated/` | schemas we own |
 | `external` | `external/*.yaml` | `external/generated/` | schemas an upstream service owns |
 
-Each path's `src` dir can hold multiple top-level `*.yaml`/`*.yml` files (not just `asyncapi.yaml`) — every one of them gets generated into that path's `out` dir. Editing only `external/asyncapi.yaml` and forgetting to rebuild only flags the `external` path — `core` stays untouched and still passes. This scales to as many source/output pairs as needed by adding a line to `build-manifest.json`.
+Each path's `src` dir can hold multiple top-level `*.yaml`/`*.yml` files (not just `asyncapi.yaml`) — every one of them gets generated into that path's `out` dir. Drift in `external/asyncapi.yaml` only flags the `external` path — `core` stays untouched and still passes. This scales to as many source/output pairs as needed by adding a line to `build-manifest.json`.
 
-## How the hash is computed
+## How drift is detected
 
-`scripts/build-hash-lib.js` walks a source directory, sorts its files, and hashes each file's contents individually (SHA-256), keyed by its path relative to the source dir. It deliberately does **not** use `git write-tree`, even though that's git's built-in equivalent for this kind of thing — `write-tree` only reflects what's staged in the git *index*, not the actual working directory, so using it would mean silently `git add`-ing files as a side effect of what's supposed to be a read-only check. Hashing the filesystem directly avoids touching git state entirely, so this is safe to call at any point in a dev's workflow.
+`scripts/build-hash-lib.js` exposes `detectDrift(src, out)`, which recomputes the combined hash described above and compares it against the `.build-hash` stored from the last successful build. It deliberately does **not** use `git write-tree`, even though that's git's built-in equivalent for this kind of thing — `write-tree` only reflects what's staged in the git *index*, not the actual working directory, so using it would mean silently `git add`-ing files as a side effect of what's supposed to be a read-only check. Hashing the filesystem directly avoids touching git state entirely, so this is safe to call at any point in a dev's workflow.
 
-A source dir's own output dir (e.g. `core/generated`) is explicitly excluded from its snapshot — otherwise a directory's hash would include its own previously-written hash file, which is circular and would never stabilize.
+The `generated/.build-hash` file itself is excluded when hashing the `out` dir — otherwise a path's hash would include its own previously-written hash file, which is circular and would never stabilize.
 
-The snapshot also folds in a hash of the root `pnpm-lock.yaml`. A dependency bump (e.g. a new `@asyncapi/cli` version) can change generated output even with unchanged schemas, so a lockfile change is treated like a change to every yaml file in every path — it forces a full rebuild of each path rather than being silently missed. A schema-only change, by contrast, only rebuilds the yaml file(s) that actually changed, keeping incremental builds cheap.
+A dependency bump (e.g. a new `@asyncapi/cli` version) can change generated output even with unchanged schemas, so the lockfile is folded into the same hash — a lockfile change reads as drift for every path, not just a coincidence to ignore.
 
-### If the custom hashing ever gets too slow
-
-Since this reads every file's full bytes on every check, a large source dir could eventually make it worth switching to git's own tree hashing instead. The trade-off (see above) is that `write-tree` reads the index, so it requires staging first:
-
-```bash
-git add -A -- core          # stage current state of the path (index-only, no commit)
-git write-tree --prefix=core  # hash of what's now staged under that path
-```
-
-That one command replaces the entire file-walk-and-hash loop in `currentSrcSnapshot`. The cost: it stages files as a side effect (fine in CI, worth knowing locally), and you'd lose the per-file diff — `write-tree` gives one hash for the whole tree, not a per-file breakdown, so the warning would go back to naming only the source dir, not the exact file that changed.
+Because it's a single combined hash (not a per-file map), drift is reported per build path, not per file — the fix is always the same regardless of what changed: rebuild that path and commit the result.
 
 ## What's in this repo
 
@@ -66,10 +52,10 @@ core/asyncapi.yaml            # "we own this schema" build path
 core/generated/                 # committed output + core/generated/.build-hash
 external/asyncapi.yaml        # "upstream owns this schema" build path
 external/generated/             # committed output + external/generated/.build-hash
-scripts/build-hash-lib.js     # snapshotting, diffing, and staleness logic
-scripts/write-build-hashes.js  # runs codegen (per pair, per changed yaml file) + writes fresh hashes
-scripts/check-build-hashes.js # compares current vs stored snapshot, no codegen
-.github/workflows/build-freshness.yml  # hard-fails a PR if anything is stale
+scripts/build-hash-lib.js     # hashing and drift-detection logic
+scripts/write-build-hashes.js  # rebuilds any path with drift (per pair) + writes fresh hashes
+scripts/check-build-drift.js  # reports build drift, no codegen
+.github/workflows/build-freshness.yml  # hard-fails a PR if any path has drift
 .husky/post-commit             # warns locally after a commit, never blocks
 ```
 
@@ -82,15 +68,15 @@ pnpm install
 # Generates TS models for both paths and writes their .build-hash files
 pnpm run build
 
-# Passes -- everything is fresh
-pnpm run check:build
+# Passes -- no build drift
+pnpm run check:drift
 
 # Simulate forgetting to rebuild after a schema edit
 echo "  # a change" >> external/asyncapi.yaml
-pnpm run check:build
+pnpm run check:drift
 ```
 
-`pnpm run build` skips any path whose hash already matches, so re-running it after nothing changed does no codegen at all. Pass `--force`/`-f` to rebuild every path regardless of hash state:
+`pnpm run build` skips any path without drift, so re-running it after nothing changed does no codegen at all. Before rebuilding a drifted path, it cleans out that path's `generated/` dir first, so stale files left over from a previous schema shape can't linger. Pass `--force`/`-f` to rebuild every path regardless of drift state:
 
 ```bash
 pnpm run build --force
@@ -99,25 +85,25 @@ pnpm run build --force
 Expected output for the simulated case above:
 
 ```bash
-⚠️  Out of date:
+⚠️  Build drift detected:
 
   external/generated (source: external)
-    changed  external/asyncapi.yaml
+    source, output, or lockfile changed since the last build
 
-  Run pnpm run build to refresh it.
+  Run pnpm build to resolve the drift.
 ```
 
 Only `external` is reported — `core` is untouched and still passes. Fix it, and the check passes again:
 
 ```bash
 pnpm run build
-pnpm run check:build
-# ✅ Generated output is up to date.
+pnpm run check:drift
+# ✅ No build drift detected.
 ```
 
 ## The two checks, and why they differ
 
-- **CI (`.github/workflows/build-freshness.yml`)** is the actual gate. It hard-fails the PR if any path is stale — this is non-negotiable, since it's the last line of defense before stale generated code merges.
+- **CI (`.github/workflows/build-freshness.yml`)** is the actual gate. It hard-fails the PR if any path has drift — this is non-negotiable, since it's the last line of defense before drifted generated code merges.
 - **Local (`.husky/post-commit`)** runs the identical check with `--warn-only`, so it prints the same warning but always exits `0`. It runs *after* the commit is created (a post-commit hook can't reject a commit that already exists), so it's purely an early nudge — if it warns, the fix is to rebuild and `git commit --amend` (or a follow-up commit) before pushing.
 
 ## Husky setup note

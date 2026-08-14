@@ -5,7 +5,7 @@
   "scripts": {
     "prepare": "husky",
     "build": "node scripts/write-build-hashes.js",
-    "check:build": "node scripts/check-build-hashes.js"
+    "check:drift": "node scripts/check-build-drift.js"
   },
   "packageManager": "pnpm@11.10.0",
   "devDependencies": {

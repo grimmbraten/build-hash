@@ -50,81 +50,75 @@ function listYamlFiles(src) {
 		.sort();
 }
 
-/**
- * Snapshots `src` (excluding `out`): a per-file hash map keyed by path
- * relative to `src`, plus one combined hash for a cheap equality check.
- * Storing per-file hashes (not just a single combined hash) is what lets
- * the checker later report exactly which file changed, instead of only
- * "something in this directory changed."
- */
-function currentSrcSnapshot(src, out) {
-	const files = {};
-	const combined = crypto.createHash("sha256");
-
-	for (const file of listFilesSorted(src, out)) {
-		const rel = path.relative(src, file);
-		const fileHash = hashFile(file);
-		files[rel] = fileHash;
-		combined.update(rel);
-		combined.update(fileHash);
-	}
-
-	// Fold the lockfile hash in too, so a dependency bump (e.g. a new
-	// asyncapi generator version) forces a rebuild even with unchanged src.
-	const lockHash = lockfileHash();
-	combined.update(lockHash || "");
-
-	return { combinedHash: combined.digest("hex"), files, lockHash };
-}
-
 function hashFilePath(out) {
 	return path.join(out, ".build-hash");
 }
 
-function readStoredSnapshot(out) {
+/**
+ * Single combined hash over the build's src files (excluding `out`), the
+ * generated `out` files, and the lockfile -- so it changes on a source
+ * edit, a manual edit to generated output, or a dependency bump alike.
+ */
+function computeBuildHash(src, out) {
+	const combined = crypto.createHash("sha256");
+	const hashFileAbs = path.resolve(hashFilePath(out));
+
+	for (const file of listFilesSorted(src, out)) {
+		combined.update(path.relative(src, file));
+		combined.update(hashFile(file));
+	}
+	for (const file of listFilesSorted(out)) {
+		if (path.resolve(file) === hashFileAbs) continue;
+		combined.update(path.relative(out, file));
+		combined.update(hashFile(file));
+	}
+	combined.update(lockfileHash() || "");
+
+	return combined.digest("hex");
+}
+
+function readStoredHash(out) {
 	const file = hashFilePath(out);
 	if (!fs.existsSync(file)) return null;
-	try {
-		return JSON.parse(fs.readFileSync(file, "utf8"));
-	} catch {
-		// Old single-hash-string format, or corrupted file -- treat as missing
-		// so the check reports it as needing a rebuild rather than crashing.
-		return null;
-	}
+	return fs.readFileSync(file, "utf8").trim() || null;
 }
 
-function writeStoredSnapshot(out, snapshot) {
+function writeStoredHash(out, hash) {
 	fs.mkdirSync(out, { recursive: true });
-	fs.writeFileSync(hashFilePath(out), JSON.stringify(snapshot, null, 2) + "\n");
+	fs.writeFileSync(hashFilePath(out), hash + "\n");
 }
 
-/** Diffs two snapshots' file maps into added/modified/removed relative paths. */
-function diffSnapshots(current, stored) {
-	const added = [];
-	const modified = [];
-	const removed = [];
+/**
+ * Build drift is what we call it when `out` no longer matches what the last
+ * build produced for `src` (a schema edit, a manual edit to generated code,
+ * or a lockfile bump that nobody rebuilt for yet).
+ */
+function detectDrift(src, out) {
+	const storedHash = readStoredHash(out);
+	const currentHash = computeBuildHash(src, out);
+	const missingHash = storedHash === null;
 
-	const currentFiles = current.files || {};
-	const storedFiles = (stored && stored.files) || {};
+	return {
+		drifted: missingHash || currentHash !== storedHash,
+		missingHash,
+		currentHash,
+		storedHash,
+	};
+}
 
-	for (const [relPath, hash] of Object.entries(currentFiles)) {
-		if (!(relPath in storedFiles)) added.push(relPath);
-		else if (storedFiles[relPath] !== hash) modified.push(relPath);
-	}
-	for (const relPath of Object.keys(storedFiles)) {
-		if (!(relPath in currentFiles)) removed.push(relPath);
-	}
-
-	return { added, modified, removed };
+/** Removes everything in `out` (recreating an empty dir) ahead of a rebuild. */
+function cleanOutDir(out) {
+	fs.rmSync(out, { recursive: true, force: true });
+	fs.mkdirSync(out, { recursive: true });
 }
 
 export {
 	loadManifest,
-	currentSrcSnapshot,
-	readStoredSnapshot,
-	writeStoredSnapshot,
-	diffSnapshots,
+	computeBuildHash,
+	readStoredHash,
+	writeStoredHash,
+	detectDrift,
 	hashFilePath,
 	listYamlFiles,
-	lockfileHash,
+	cleanOutDir,
 };
