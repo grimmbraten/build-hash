@@ -19,7 +19,7 @@ components:
       type: object
       properties:
         orderId:
-          type: number
+          type: string
         customerId:
           type: string
         totalAmount:

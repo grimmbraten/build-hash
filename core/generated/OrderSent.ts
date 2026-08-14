@@ -1,13 +1,13 @@
 
 class OrderSent {
-  private _orderId?: number;
+  private _orderId?: string;
   private _customerId?: string;
   private _totalAmount?: number;
   private _currency?: string;
   private _additionalProperties?: Map<string, any>;
 
   constructor(input: {
-    orderId?: number,
+    orderId?: string,
     customerId?: string,
     totalAmount?: number,
     currency?: string,
@@ -20,8 +20,8 @@ class OrderSent {
     this._additionalProperties = input.additionalProperties;
   }
 
-  get orderId(): number | undefined { return this._orderId; }
-  set orderId(orderId: number | undefined) { this._orderId = orderId; }
+  get orderId(): string | undefined { return this._orderId; }
+  set orderId(orderId: string | undefined) { this._orderId = orderId; }
 
   get customerId(): string | undefined { return this._customerId; }
   set customerId(customerId: string | undefined) { this._customerId = customerId; }
